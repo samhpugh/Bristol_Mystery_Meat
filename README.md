@@ -52,6 +52,8 @@ The scripts use relative paths, so run them from the top of the repository.
 - NCBI BLASTP through the web interface
 
 ## How to run it
+**Before Starting**
+Download the folder containing `outlet_01` to `outlet_08` from blackboard. I was unsure whether the University would allow me to publish the sequences online
 
 **Step 1.** From the folder containing `outlet_01` to `outlet_08`:
 
