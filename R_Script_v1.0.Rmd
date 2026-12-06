@@ -1,0 +1,233 @@
+---
+title: "Mystery Meat"
+author: "Sam Pugh"
+date: "2026-11-27"
+output:
+  word_document: default
+  html_document: default
+---
+```{r}
+#setup
+knitr::opts_chunk$set(echo = TRUE, message=FALSE, warning=FALSE, cache.lazy = FALSE)
+```
+
+```{r}
+#install the packages
+
+install.packages("remotes")
+remotes::install_github("evo-palaeo/treesurgeon")
+if (!require(cluster)) {
+  install.packages("cluster")
+}
+```
+
+
+```{r}
+#load the libraries
+
+library(remotes)
+library(treesurgeon)
+library(ape)
+library(ggplot2)
+library(cluster)
+```
+
+
+```{r}
+#read in the data
+
+raw.seqs <- read.dna("All_Seqs/all_seqs.fasta", format = "fasta")
+
+aln <- read.dna("All_Seqs/all_seqs_aligned.fasta", format = "fasta")
+```
+
+
+```{r}
+#visualise distances
+
+image(
+    aln,
+    show.labels = TRUE,
+    show.nucs = FALSE,
+    cex = 0.4,
+    col = c(hcl.colors(n = 4, palette = "zissou"), "grey", "white")
+)
+```
+
+```{r}
+#calculate pairwise distances using jc69
+
+jc_dist <- ape::dist.dna(
+  aln,
+  model = "JC69"
+)
+
+summary(jc_dist)
+
+#check that all pairs were calculated
+any(is.na(jc_dist))
+```
+
+```{r}
+#perform the pcoa
+
+pcoa_result <- cmdscale(
+  jc_dist,
+  k = 10,
+  eig = TRUE
+)
+
+#extract the pcoa coordinates
+pcoa_df <- as.data.frame(pcoa_result$points)
+
+#name the first 10 axes
+colnames(pcoa_df) <- paste0("PCoA", seq_len(ncol(pcoa_df)))
+
+# Calculate percentages from positive eigenvalues
+eig <- pcoa_result$eig
+variance <- 100 * eig / sum(eig[eig > 0])
+
+#store the sequence names
+pcoa_df$Sequence <- row.names(pcoa_df)
+
+#extract and store the outlet names
+pcoa_df$Outlet <- sub(".*_outlet_","", row.names(pcoa_df))
+
+#pcoa 1 vs 2
+pcoa_axes1_2 <- ggplot(pcoa_df, aes(x = PCoA1, y = PCoA2, colour = Outlet)) +
+  geom_point(size = 3, alpha = 0.8) +
+  labs(
+    x = paste0("PCoA1 (", round(variance[1], 1), "%)"),
+    y = paste0("PCoA2 (", round(variance[2], 1), "%)"),
+    title = "PCoA: Axes 1 and 2"
+  ) +
+  theme_classic()
+pcoa_axes1_2
+
+# Plot PCoA3 against PCoA4
+pcoa_axes3_4 <- ggplot(pcoa_df, aes(x = PCoA3, y = PCoA4, colour = Outlet)) +
+  geom_point(size = 3, alpha = 0.8) +
+  labs(
+    x = paste0("PCoA3 (", round(variance[3], 1), "%)"),
+    y = paste0("PCoA4 (", round(variance[4], 1), "%)"),
+    title = "PCoA: Axes 3 and 4"
+  ) +
+  theme_classic()
+pcoa_axes3_4
+```
+
+```{r}
+#silhouette analysis and k-means analysis
+
+#extract all pcoa axes
+pcoa_coords <- pcoa_df[, paste0("PCoA", 1:10)]
+
+#calculate euclidean distances
+pcoa_dist <- dist(pcoa_coords)
+
+# Test different numbers of clusters
+k_values <- 2:10
+mean_silhouette <- numeric(length(k_values))
+
+for (i in seq_along(k_values)) {
+
+  km_test <- kmeans(
+    pcoa_coords,
+    centers = k_values[i],
+    nstart = 25
+  )
+
+  sil <- silhouette(km_test$cluster, pcoa_dist)
+
+  mean_silhouette[i] <- mean(sil[, "sil_width"])
+}
+
+
+plot(
+  k_values,
+  mean_silhouette,
+  type = "b",
+  pch = 19,
+  xlab = "Number of clusters (k)",
+  ylab = "Mean silhouette width",
+  main = "Choosing the Number of Clusters"
+)
+
+#find the optimal k values
+optimal_k <- k_values[which.max(mean_silhouette)]
+
+#rerun using the optimal k-means
+
+km_optimal <- kmeans(
+  pcoa_coords,
+  centers = optimal_k,
+  nstart = 25
+)
+
+# Store cluster assignments
+pcoa_df$Clusters <- factor(km_optimal$cluster)
+
+ggplot(pcoa_df, aes(x = PCoA1, y = PCoA2, colour = Clusters)) +
+  geom_point(size = 3, alpha = 0.9) +
+  labs(
+    x = paste0("PCoA1 (", round(variance[1], 1), "%)"),
+    y = paste0("PCoA2 (", round(variance[2], 1), "%)"),
+    title = "K-means Clustering of Mystery Meat Sequences",
+    colour = "Cluster"
+  ) +
+  theme_classic()
+
+ggplot(pcoa_df, aes(x = PCoA3, y = PCoA4, colour = Clusters)) +
+  geom_point(size = 3, alpha = 0.9) +
+  labs(
+    x = paste0("PCoA3 (", round(variance[3], 1), "%)"),
+    y = paste0("PCoA4 (", round(variance[4], 1), "%)"),
+    title = "K-means Clustering of Mystery Meat Sequences",
+    colour = "Cluster"
+  ) +
+  theme_classic()
+
+```
+
+```{r}
+#find the most representative sample for each cluster
+
+#plot the distances between points in a table
+rep_matrix <- as.matrix(jc_dist)
+
+rep <- character(optimal_k)
+for (a in 1:optimal_k) {
+  cluster_names <- pcoa_df$Sequence[pcoa_df$Clusters == a]
+  cluster_dist <- rep_matrix[cluster_names, cluster_names]
+  mean_dist <- rowMeans(cluster_dist)
+  rep[a] <- names(which.min(mean_dist))
+}
+rep
+```
+
+```{r}
+#create a new document with just the 5 representative samples for ORF analysis
+
+rep_seqs <- raw.seqs[rep]
+
+#give the sequences the cluster name they represent
+names(rep_seqs) <- paste0("cluster", 1:optimal_k, "_", rep)
+
+#make a Python folder inside the repository if it does not exist yet
+dir.create("Python", showWarnings = FALSE)
+
+#create the file
+write.dna(rep_seqs, file = "Python/representatives.fasta", format = "fasta")
+```
+
+```{r}
+#representative samples have had their probable ORFs identified and translated into a protein sequence. The organism for each protein sequence for each representative sample has been identified using blastp
+
+#cluster 2 has been identified as containing S. aureus as a potential cause of the food poisoning 
+
+#identify which outlets contain cluster 2
+
+table(Clusters = pcoa_df$Clusters, Outlet = pcoa_df$Outlet)
+```
+
+

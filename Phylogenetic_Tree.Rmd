@@ -1,0 +1,92 @@
+---
+title: "Phylogenetic Tree"
+author: "Sam Pugh"
+date: "2026-12-02"
+output: html_document
+---
+```{r}
+#load the libraries
+library(ape)
+library(treesurgeon)
+library(phangorn)
+```
+
+```{r}
+#read in the aligned protein sequences 
+tree_aln <- read.FASTA("tree_seqs_aligned.fasta", type = "AA")
+
+#convert the alignment to a matrix (rows = sequences, columns = positions)
+tree_aln <- as.matrix(tree_aln)
+dim(tree_aln)
+```
+
+```{r}
+#construct the neighbour joining tree
+
+#pairwise protein distances (proportion of differing sites, gaps ignored pairwise)
+aa_dist <- dist.aa(tree_aln, pairwise.deletion = TRUE, scaled = TRUE)
+round(range(aa_dist), 3)
+
+#estimate the neighbour-joining tree
+nj_tree <- nj(aa_dist)
+
+#plot the unrooted tree
+plot(nj_tree, cex = 0.6, no.margin = TRUE, type = "unrooted", lab4ut = "axial")
+
+#root the tree on the outgroup (E. coli)
+og <- which(nj_tree$tip.label == "Outgroup_Escherichia_coli")
+rooted_NJtree <- root_node(nj_tree, og)
+
+#plot the rooted tree as a phylogram, then as a cladogram
+plot(rooted_NJtree, cex = 0.6, no.margin = TRUE)
+plot(rooted_NJtree, cex = 0.6, no.margin = TRUE, use.edge.length = F)
+```
+
+```{r}
+#ML treee
+
+#convert the alignment to phyDat format
+pdat <- phyDat(tree_aln, type = "AA")
+
+#calculate the likelihood of the NJ tree under the JTT protein model
+fit <- pml(nj_tree, data = pdat, model = "JTT")
+fit
+
+#optimise the tree using maximum likelihood
+fitJTT <- optim.pml(fit, rearrangement = "NNI")
+
+#root the ML tree on the outgroup
+rootedJTTtree <- root_node(fitJTT$tree, og)
+```
+
+```{r}
+#calculate the bootstrap support
+bs <- bootstrap.pml(fitJTT, bs = 100, multicore = T, optNni = TRUE,
+                    control = pml.control(trace = 0))
+
+#add the bootstrap support to the rooted ML tree
+rootedJTTtree <- clade_support(trees = bs, con = rootedJTTtree, digits = 2)
+```
+
+```{r}
+#cluster of each sequence (5 per cluster, in the order of the FASTA file)
+groups <- c(rep("Cluster 1", 5), rep("Cluster 2", 5), rep("Cluster 3", 5),
+            rep("Cluster 4", 5), rep("Cluster 5", 5), "Outgroup")
+names(groups) <- rownames(tree_aln)
+
+#put the groups in the same order as the tips of the tree
+tip_groups <- groups[rootedJTTtree$tip.label]
+table(tip_groups)
+
+#one colour per group
+cols <- c("Cluster 1" = "salmon", "Cluster 2" = "#A3A500", "Cluster 3" = "#00BF7D",
+          "Cluster 4" = "#00B0F6", "Cluster 5" = "#E76BF3", "Outgroup" = "black")
+
+#plot the tree with coloured tip labels, bootstrap values and a legend
+plot(rootedJTTtree, cex = 0.6, no.margin = TRUE, use.edge.length = F,
+     tip.color = cols[tip_groups])
+nodelabels(text = rootedJTTtree$node.label, col = "black", cex = 0.7,
+           frame = "none", adj = c(1.3, -0.4))
+legend("bottomleft", legend = names(cols), pch = 16, col = cols,
+       pt.cex = 1.2, cex = 0.8)
+```
